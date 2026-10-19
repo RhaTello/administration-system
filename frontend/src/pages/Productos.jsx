@@ -9,6 +9,10 @@ import { getFamilias } from '../api/familias'
 const inputClass = 'border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500'
 const labelClass = 'block text-sm font-medium text-gray-700 mb-1'
 
+function formatMoneda(n) {
+  return Number(n ?? 0).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' })
+}
+
 function ProductoForm({ inicial, familias, materiales, tiposMedida, onGuardar, onCancelar }) {
   const [form, setForm] = useState({
     sku: inicial?.sku ?? '',
@@ -282,6 +286,9 @@ export default function Productos() {
     })
   }
 
+  const totalCosto = productos.reduce((acc, p) => acc + (p.stock ?? 0) * (p.costo ?? 0), 0)
+  const totalVenta = productos.reduce((acc, p) => acc + (p.stock ?? 0) * (p.precio ?? 0), 0)
+
   function cerrarModal() { setModal({ abierto: false, producto: null }) }
 
   async function handleGuardar(datos) {
@@ -380,6 +387,19 @@ export default function Productos() {
       </div>
 
       {error && <div className="bg-red-50 text-red-700 text-sm p-3 rounded mb-4">{error}</div>}
+
+      <div className="grid grid-cols-2 gap-4 mb-4">
+        <div className="bg-white border border-gray-200 rounded-lg p-4">
+          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Inventario a costo</p>
+          <p className="text-2xl font-semibold text-gray-800 mt-1">{formatMoneda(totalCosto)}</p>
+          <p className="text-xs text-gray-400 mt-1">Cantidad × costo</p>
+        </div>
+        <div className="bg-white border border-gray-200 rounded-lg p-4">
+          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Inventario a precio de venta</p>
+          <p className="text-2xl font-semibold text-gray-800 mt-1">{formatMoneda(totalVenta)}</p>
+          <p className="text-xs text-gray-400 mt-1">Cantidad × precio venta</p>
+        </div>
+      </div>
 
       <p className="text-xs text-gray-400 mb-2">
         {cargando ? 'Cargando...' : `Mostrando ${productos.length} producto${productos.length !== 1 ? 's' : ''}`}
