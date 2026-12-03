@@ -1,5 +1,5 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class CategoriaSimple(BaseModel):
@@ -60,6 +60,12 @@ class ProductoBase(BaseModel):
     stock: int = 0
     clave_prod_serv: str | None = None
     clave_unidad: str | None = None
+    codigo_barras: str | None = None
+
+    @field_validator("codigo_barras")
+    @classmethod
+    def _limpiar_codigo(cls, v):
+        return (v or "").strip() or None
 
 
 class ProductoCreate(ProductoBase):
@@ -77,6 +83,12 @@ class ProductoUpdate(BaseModel):
     stock: int | None = None
     clave_prod_serv: str | None = None
     clave_unidad: str | None = None
+    codigo_barras: str | None = None
+
+    @field_validator("codigo_barras")
+    @classmethod
+    def _limpiar_codigo(cls, v):
+        return (v or "").strip() or None
 
 
 class ProductoResponse(ProductoBase):

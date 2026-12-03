@@ -1,9 +1,10 @@
 import csv
 import io
+import re
 import unicodedata
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from typing import Optional
 from app.database import get_db
 from app import models
@@ -19,11 +20,32 @@ def _normalizar(s: str) -> str:
 
 router = APIRouter(prefix="/productos", tags=["productos"])
 
+_NOTACION_CIENTIFICA = re.compile(r"^\d+([.,]\d+)?[eE][+-]?\d+$")
+
 
 def _query_con_relaciones(db: Session):
     return db.query(models.Producto).options(
         joinedload(models.Producto.familia).joinedload(models.Familia.categoria)
     )
+
+
+def _conflicto_codigo(db: Session, valor: str, excluir_id: int | None = None):
+    """Producto distinto cuyo SKU o código de barras ya es `valor`.
+    Evita que un escaneo pueda corresponder a dos productos."""
+    query = db.query(models.Producto).filter(
+        or_(models.Producto.sku == valor, models.Producto.codigo_barras == valor)
+    )
+    if excluir_id is not None:
+        query = query.filter(models.Producto.id != excluir_id)
+    return query.first()
+
+
+def _validar_codigo_barras(db: Session, codigo: str | None, excluir_id: int | None = None):
+    if not codigo:
+        return
+    otro = _conflicto_codigo(db, codigo, excluir_id)
+    if otro:
+        raise HTTPException(status_code=400, detail=f"El código de barras '{codigo}' ya corresponde al producto {otro.sku}")
 
 
 @router.get("/", response_model=list[ProductoResponse])
@@ -39,7 +61,10 @@ def listar_productos(
     query = _query_con_relaciones(db)
 
     if sku:
-        query = query.filter(models.Producto.sku.ilike(f"%{sku}%"))
+        query = query.filter(or_(
+            models.Producto.sku.ilike(f"%{sku}%"),
+            models.Producto.codigo_barras.ilike(f"%{sku}%"),
+        ))
     if familia_id:
         query = query.filter(models.Producto.familia_id == familia_id)
     if categoria_id:
@@ -52,6 +77,28 @@ def listar_productos(
         query = query.filter(models.Producto.tipo_medida == tipo_medida)
 
     return query.all()
+
+
+@router.get("/por-codigo", response_model=ProductoResponse)
+def obtener_por_codigo(codigo: str = Query(..., min_length=1), db: Session = Depends(get_db)):
+    """Búsqueda exacta para escaneo: acepta el SKU o el código de barras del producto."""
+    valor = codigo.strip()
+    q = _query_con_relaciones(db)
+    producto = (
+        q.filter(models.Producto.sku == valor).first()
+        or q.filter(models.Producto.codigo_barras == valor).first()
+    )
+    if not producto:
+        # Respaldo sin distinguir mayúsculas, solo si la coincidencia es única
+        candidatos = q.filter(or_(
+            func.lower(models.Producto.sku) == valor.lower(),
+            func.lower(models.Producto.codigo_barras) == valor.lower(),
+        )).limit(2).all()
+        if len(candidatos) == 1:
+            producto = candidatos[0]
+    if not producto:
+        raise HTTPException(status_code=404, detail=f"No hay un producto con SKU o código de barras '{valor}'")
+    return producto
 
 
 @router.get("/{producto_id}", response_model=ProductoResponse)
@@ -67,8 +114,13 @@ def crear_producto(datos: ProductoCreate, db: Session = Depends(get_db)):
     if db.query(models.Producto).filter(models.Producto.sku == datos.sku).first():
         raise HTTPException(status_code=400, detail=f"Ya existe un producto con SKU '{datos.sku}'")
 
+    if db.query(models.Producto).filter(models.Producto.codigo_barras == datos.sku).first():
+        raise HTTPException(status_code=400, detail=f"El SKU '{datos.sku}' ya es el código de barras de otro producto")
+
     if not db.query(models.Familia).filter(models.Familia.id == datos.familia_id).first():
         raise HTTPException(status_code=400, detail="Familia no encontrada")
+
+    _validar_codigo_barras(db, datos.codigo_barras)
 
     producto = models.Producto(**datos.model_dump())
     db.add(producto)
@@ -93,6 +145,14 @@ def actualizar_producto(producto_id: int, datos: ProductoUpdate, db: Session = D
         ).first()
         if duplicado:
             raise HTTPException(status_code=400, detail=f"Ya existe un producto con SKU '{cambios['sku']}'")
+        if db.query(models.Producto).filter(
+            models.Producto.codigo_barras == cambios["sku"],
+            models.Producto.id != producto_id,
+        ).first():
+            raise HTTPException(status_code=400, detail=f"El SKU '{cambios['sku']}' ya es el código de barras de otro producto")
+
+    if "codigo_barras" in cambios:
+        _validar_codigo_barras(db, cambios["codigo_barras"], producto_id)
 
     if "familia_id" in cambios:
         if not db.query(models.Familia).filter(models.Familia.id == cambios["familia_id"]).first():
@@ -208,8 +268,22 @@ async def importar_productos(archivo: UploadFile = File(...), db: Session = Depe
             medida = fila.get("medida", "").strip() or None
             clave_prod_serv = fila.get("clave_prod_serv", "").strip().upper() or None
             clave_unidad = fila.get("clave_unidad", "").strip().upper() or None
+            codigo_barras = (fila.get("codigo_barras") or "").strip()
+            # La exportación escribe ="..." para que Excel lo conserve como texto
+            if codigo_barras.startswith('="') and codigo_barras.endswith('"'):
+                codigo_barras = codigo_barras[2:-1].strip()
+            codigo_barras = codigo_barras or None
+            if codigo_barras and _NOTACION_CIENTIFICA.match(codigo_barras):
+                errores.append({"fila": i, "sku": sku, "error": f"Código de barras '{codigo_barras}' en notación científica: en Excel da formato de Texto a la columna codigo_barras"})
+                continue
 
             existente = db.query(models.Producto).filter(models.Producto.sku == sku).first()
+
+            if codigo_barras:
+                otro = _conflicto_codigo(db, codigo_barras, existente.id if existente else None)
+                if otro and otro.sku != sku:
+                    errores.append({"fila": i, "sku": sku, "error": f"Código de barras '{codigo_barras}' ya corresponde al producto {otro.sku}"})
+                    continue
             if existente:
                 existente.familia_id = familia.id
                 existente.medida = medida
@@ -222,6 +296,8 @@ async def importar_productos(archivo: UploadFile = File(...), db: Session = Depe
                     existente.clave_prod_serv = clave_prod_serv
                 if clave_unidad is not None:
                     existente.clave_unidad = clave_unidad
+                if codigo_barras is not None:
+                    existente.codigo_barras = codigo_barras
                 actualizados += 1
             else:
                 db.add(models.Producto(
@@ -235,6 +311,7 @@ async def importar_productos(archivo: UploadFile = File(...), db: Session = Depe
                     stock=stock,
                     clave_prod_serv=clave_prod_serv,
                     clave_unidad=clave_unidad,
+                    codigo_barras=codigo_barras,
                 ))
                 importados += 1
         except ValueError as e:

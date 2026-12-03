@@ -7,6 +7,7 @@ import { getMateriales, getTiposMedida } from '../api/catalogos'
 import { getCategorias } from '../api/categorias'
 import { getFamilias } from '../api/familias'
 import { createVenta } from '../api/ventas'
+import { useEscaneo, AvisoEscaneo } from '../hooks/useEscaneo'
 
 const inputClass = 'border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500'
 
@@ -107,6 +108,14 @@ export default function Ventas() {
     })
   }
 
+  const escaneo = useEscaneo({
+    onEncontrado: p => {
+      if (p.precio == null) return `${p.sku} no tiene precio asignado`
+      agregarAlCarrito(p)
+    },
+    limpiar: () => setFiltros(f => ({ ...f, sku: '' })),
+  })
+
   function setCantidad(id, valor) {
     const n = parseInt(valor)
     if (!n || n < 1) return
@@ -161,7 +170,9 @@ export default function Ventas() {
             <input
               value={filtros.sku}
               onChange={setFiltro('sku')}
-              placeholder="Buscar SKU..."
+              onKeyDown={escaneo.onKeyDown}
+              placeholder="SKU o código de barras..."
+              title="Escanea el código de barras, o escribe el SKU o código completo y presiona Enter para agregarlo"
               autoFocus
               className={inputClass}
             />
@@ -188,6 +199,7 @@ export default function Ventas() {
               {tiposMedida.map(t => <option key={t.id} value={t.nombre}>{t.nombre}</option>)}
             </select>
           </div>
+          <AvisoEscaneo aviso={escaneo.aviso} />
         </div>
 
         {/* Resultados */}

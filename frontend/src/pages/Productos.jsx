@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
-import { Plus, Pencil, Trash2, Upload, Download, Settings, X, Check } from 'lucide-react'
+import { Plus, Pencil, Trash2, Upload, Download, Settings, X, Check, Barcode } from 'lucide-react'
 import Modal from '../components/Modal'
 import * as api from '../api/productos'
+import { imprimirEtiquetas, ETIQUETAS_POR_HOJA } from '../utils/etiquetas'
 import * as catalogosApi from '../api/catalogos'
 import { getCategorias } from '../api/categorias'
 import { getFamilias } from '../api/familias'
@@ -25,6 +26,7 @@ function ProductoForm({ inicial, familias, materiales, tiposMedida, onGuardar, o
     stock: inicial?.stock ?? 0,
     clave_prod_serv: inicial?.clave_prod_serv ?? '',
     clave_unidad: inicial?.clave_unidad ?? '',
+    codigo_barras: inicial?.codigo_barras ?? '',
   })
   const [error, setError] = useState(null)
   const [guardando, setGuardando] = useState(false)
@@ -47,6 +49,7 @@ function ProductoForm({ inicial, familias, materiales, tiposMedida, onGuardar, o
         stock: Number(form.stock),
         clave_prod_serv: form.clave_prod_serv.trim().toUpperCase() || null,
         clave_unidad: form.clave_unidad.trim().toUpperCase() || null,
+        codigo_barras: form.codigo_barras.trim() || null,
       })
     } catch (e) {
       setError(e.message)
@@ -61,6 +64,21 @@ function ProductoForm({ inicial, familias, materiales, tiposMedida, onGuardar, o
         <div>
           <label className={labelClass}>SKU *</label>
           <input required value={form.sku} onChange={set('sku')} className={`${inputClass} w-full`} />
+          {inicial && form.sku.trim() !== inicial.sku && (
+            <p className="text-xs text-amber-600 mt-1">Las etiquetas ya impresas con el SKU anterior dejarán de funcionar.</p>
+          )}
+        </div>
+        <div className="col-span-2">
+          <label className={labelClass}>Código de barras</label>
+          <input
+            value={form.codigo_barras}
+            onChange={set('codigo_barras')}
+            // El lector envía Enter al final: no debe guardar el formulario
+            onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }}
+            placeholder="Escanea el empaque o escribe el número bajo las barras"
+            className={`${inputClass} w-full font-mono`}
+          />
+          <p className="text-xs text-gray-400 mt-1">Déjalo vacío si el código del empaque es el mismo SKU.</p>
         </div>
         <div>
           <label className={labelClass}>Familia *</label>
@@ -303,7 +321,7 @@ export default function Productos() {
   }
 
   function handleExportar() {
-    const encabezado = 'sku,categoria,familia,medida,material,tipo_medida,precio,costo,stock,clave_prod_serv,clave_unidad'
+    const encabezado = 'sku,categoria,familia,medida,material,tipo_medida,precio,costo,stock,clave_prod_serv,clave_unidad,codigo_barras'
     const filas = productos.map(p => [
       p.sku,
       p.familia.categoria.nombre,
@@ -316,6 +334,8 @@ export default function Productos() {
       p.stock,
       p.clave_prod_serv ?? '',
       p.clave_unidad ?? '',
+      // ="..." hace que Excel lo trate como texto (sin notación científica ni perder ceros)
+      p.codigo_barras ? `="${p.codigo_barras}"` : '',
     ].map(v => (String(v).includes(',') ? `"${v}"` : v)).join(','))
 
     const csv = [encabezado, ...filas].join('\n')
@@ -326,6 +346,18 @@ export default function Productos() {
     a.download = `productos_${new Date().toISOString().slice(0, 10)}.csv`
     a.click()
     URL.revokeObjectURL(url)
+  }
+
+  async function handleEtiquetas(lista) {
+    if (lista.length > ETIQUETAS_POR_HOJA) {
+      const hojas = Math.ceil(lista.length / ETIQUETAS_POR_HOJA)
+      if (!confirm(`Se generarán ${lista.length} etiquetas (${hojas} hojas carta). ¿Continuar?`)) return
+    }
+    try {
+      await imprimirEtiquetas(lista)
+    } catch (e) {
+      alert(e.message)
+    }
   }
 
   async function handleEliminar(id) {
@@ -353,6 +385,14 @@ export default function Productos() {
             className="flex items-center gap-2 border border-gray-300 text-gray-600 px-4 py-2 rounded text-sm hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Download size={15} /> Exportar CSV
+          </button>
+          <button
+            onClick={() => handleEtiquetas(productos)}
+            disabled={productos.length === 0 || cargando}
+            title="Imprime etiquetas con código de barras (para productos sin código del proveedor) de los productos mostrados"
+            className="flex items-center gap-2 border border-gray-300 text-gray-600 px-4 py-2 rounded text-sm hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <Barcode size={15} /> Etiquetas
           </button>
           <button onClick={() => setModalImportar(true)}
             className="flex items-center gap-2 border border-gray-300 text-gray-600 px-4 py-2 rounded text-sm hover:bg-gray-50">
@@ -421,7 +461,10 @@ export default function Productos() {
               <tr><td colSpan={10} className="text-center py-10 text-gray-400">Sin resultados</td></tr>
             ) : productos.map(p => (
               <tr key={p.id} className="hover:bg-gray-50">
-                <td className="px-4 py-3 font-mono font-medium text-gray-900">{p.sku}</td>
+                <td className="px-4 py-3 font-mono font-medium text-gray-900">
+                  {p.sku}
+                  {p.codigo_barras && <div className="text-xs font-normal text-gray-400">{p.codigo_barras}</div>}
+                </td>
                 <td className="px-4 py-3 text-gray-700">{p.familia.nombre}</td>
                 <td className="px-4 py-3 text-gray-500">{p.familia.categoria.nombre}</td>
                 <td className="px-4 py-3 text-gray-700">{p.medida ?? '—'}</td>
@@ -440,6 +483,8 @@ export default function Productos() {
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex gap-2">
+                    <button onClick={() => handleEtiquetas([p])} title="Imprimir etiqueta con código de barras"
+                      className="text-gray-400 hover:text-gray-800 transition-colors"><Barcode size={14} /></button>
                     <button onClick={() => setModal({ abierto: true, producto: p })}
                       className="text-gray-400 hover:text-blue-600 transition-colors"><Pencil size={14} /></button>
                     <button onClick={() => handleEliminar(p.id)}
@@ -530,9 +575,9 @@ function ImportarCSV() {
 
   function descargarPlantilla() {
     const filas = [
-      'sku,categoria,familia,medida,material,tipo_medida,precio,costo,stock,clave_prod_serv,clave_unidad',
-      'M6X20,Pijas,Hexagonal,M6x20,Gr-5,milimétrico,2.50,1.20,100,31161500,H87',
-      '1/4X1,Pijas,Hexagonal,1/4"x1",Gr-5,fraccional,1.80,0.90,200,31161500,H87',
+      'sku,categoria,familia,medida,material,tipo_medida,precio,costo,stock,clave_prod_serv,clave_unidad,codigo_barras',
+      'M6X20,Pijas,Hexagonal,M6x20,Gr-5,milimétrico,2.50,1.20,100,31161500,H87,',
+      '1/4X1,Pijas,Hexagonal,1/4"x1",Gr-5,fraccional,1.80,0.90,200,31161500,H87,="7501234567890"',
     ]
     const blob = new Blob([filas.join('\n')], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
@@ -607,7 +652,8 @@ function ImportarCSV() {
       <div className="text-sm text-gray-600 bg-gray-50 rounded-lg p-3 space-y-1">
         <p className="font-medium text-gray-700">Formato del archivo:</p>
         <p>Columnas requeridas: <code className="bg-white px-1 rounded border border-gray-200">sku</code>, <code className="bg-white px-1 rounded border border-gray-200">familia</code></p>
-        <p>Columnas opcionales: <code className="bg-white px-1 rounded border border-gray-200">categoria</code>, <code className="bg-white px-1 rounded border border-gray-200">medida</code>, <code className="bg-white px-1 rounded border border-gray-200">material</code>, <code className="bg-white px-1 rounded border border-gray-200">tipo_medida</code>, <code className="bg-white px-1 rounded border border-gray-200">precio</code>, <code className="bg-white px-1 rounded border border-gray-200">costo</code>, <code className="bg-white px-1 rounded border border-gray-200">stock</code></p>
+        <p>Columnas opcionales: <code className="bg-white px-1 rounded border border-gray-200">categoria</code>, <code className="bg-white px-1 rounded border border-gray-200">medida</code>, <code className="bg-white px-1 rounded border border-gray-200">material</code>, <code className="bg-white px-1 rounded border border-gray-200">tipo_medida</code>, <code className="bg-white px-1 rounded border border-gray-200">precio</code>, <code className="bg-white px-1 rounded border border-gray-200">costo</code>, <code className="bg-white px-1 rounded border border-gray-200">stock</code>, <code className="bg-white px-1 rounded border border-gray-200">codigo_barras</code></p>
+        <p className="text-xs text-gray-500">Si editas el CSV en Excel, da formato de <b>Texto</b> a la columna <code>codigo_barras</code> antes de escribir códigos; si no, Excel los convierte en notación científica.</p>
         <p className="text-xs text-gray-500">Si el SKU ya existe, se actualizará con la nueva información.</p>
         <p className="text-xs text-amber-600">Si hay dos familias con el mismo nombre en distintas categorías, la columna <code className="bg-white px-1 rounded border border-gray-200">categoria</code> es obligatoria para esas filas.</p>
       </div>

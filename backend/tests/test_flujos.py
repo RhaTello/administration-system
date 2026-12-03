@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app import models
 from app.database import get_db
 from app.migrations import migrar
-from app.routers import ventas, cotizaciones, facturas, configuracion, estadisticas
+from app.routers import ventas, cotizaciones, facturas, configuracion, estadisticas, productos
 
 
 class FlujosTest(unittest.TestCase):
@@ -24,7 +24,7 @@ class FlujosTest(unittest.TestCase):
         self.engine = create_engine(f"sqlite:///{Path(self.temp.name) / 'pruebas.db'}", connect_args={'check_same_thread': False})
         migrar(self.engine)
         app = FastAPI()
-        for router in (ventas, cotizaciones, facturas, configuracion, estadisticas):
+        for router in (ventas, cotizaciones, facturas, configuracion, estadisticas, productos):
             app.include_router(router.router, prefix='/api')
 
         def db_pruebas():
@@ -219,6 +219,54 @@ class FlujosTest(unittest.TestCase):
         self.assertEqual(self.client.get('/api/estadisticas/stock-critico').json()[0]['stock'], -2)
         self.controlar(1)
         self.assertEqual(self.client.get('/api/estadisticas/stock-critico').json(), [])
+
+    def test_busqueda_por_codigo_acepta_sku_o_codigo_de_barras(self):
+        with Session(self.engine) as db:
+            db.add(models.Producto(id=2, sku='T-10', familia_id=1, precio=1, stock=0, codigo_barras='7501206612345'))
+            db.add(models.Producto(id=3, sku='1/4"X1', familia_id=1, precio=1, stock=0))
+            db.commit()
+        buscar = lambda c: self.client.get('/api/productos/por-codigo', params={'codigo': c})
+        self.assertEqual(buscar('T-1').json()['id'], 1)
+        self.assertEqual(buscar(' t-10 ').json()['id'], 2)
+        self.assertEqual(buscar('1/4"x1').json()['id'], 3)
+        self.assertEqual(buscar('7501206612345').json()['id'], 2)
+        self.assertEqual(buscar('T-').status_code, 404)
+        # La búsqueda por texto también encuentra por código de barras
+        self.assertEqual([p['id'] for p in self.client.get('/api/productos/', params={'sku': '75012066'}).json()], [2])
+
+    def test_codigo_de_barras_no_se_repite_ni_choca_con_sku(self):
+        with Session(self.engine) as db:
+            db.add(models.Producto(id=2, sku='T-10', familia_id=1, stock=0, codigo_barras='7501206612345'))
+            db.commit()
+        r = self.client.put('/api/productos/1', json={'codigo_barras': '7501206612345'})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.client.put('/api/productos/1', json={'codigo_barras': 'T-10'}).status_code, 400)
+        self.assertEqual(self.client.put('/api/productos/1', json={'sku': '7501206612345'}).status_code, 400)
+        r = self.client.post('/api/productos/', json={'sku': 'T-11', 'familia_id': 1, 'codigo_barras': ' T-1 '})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.put('/api/productos/1', json={'codigo_barras': '  '})
+        self.assertEqual(r.status_code, 200)
+        self.assertIsNone(r.json()['codigo_barras'])
+        r = self.client.put('/api/productos/1', json={'codigo_barras': ' 0123456789012 '})
+        self.assertEqual(r.json()['codigo_barras'], '0123456789012')
+
+    def test_importar_csv_asigna_codigo_de_barras(self):
+        csv = 'sku,familia,codigo_barras\nT-1,Hexagonal,0123456789012\nT-2,Hexagonal,0123456789012\nT-3,Hexagonal,\n'
+        r = self.client.post('/api/productos/importar', files={'archivo': ('p.csv', csv.encode(), 'text/csv')})
+        datos = r.json()
+        self.assertEqual((datos['importados'], datos['actualizados'], len(datos['errores'])), (1, 1, 1))
+        self.assertEqual(datos['errores'][0]['sku'], 'T-2')
+        with Session(self.engine) as db:
+            self.assertEqual(db.get(models.Producto, 1).codigo_barras, '0123456789012')
+            self.assertIsNone(db.query(models.Producto).filter_by(sku='T-3').one().codigo_barras)
+
+    def test_importar_csv_entiende_formato_de_excel(self):
+        csv = 'sku,familia,codigo_barras\nT-1,Hexagonal,="0123456789012"\nT-4,Hexagonal,7.50121E+12\n'
+        datos = self.client.post('/api/productos/importar', files={'archivo': ('p.csv', csv.encode(), 'text/csv')}).json()
+        self.assertEqual((datos['actualizados'], len(datos['errores'])), (1, 1))
+        self.assertIn('notación científica', datos['errores'][0]['error'])
+        with Session(self.engine) as db:
+            self.assertEqual(db.get(models.Producto, 1).codigo_barras, '0123456789012')
 
     def test_reparto_centavos_coincide_con_total(self):
         from app.services.inventario import asignar_netos

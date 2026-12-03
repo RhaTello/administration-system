@@ -12,7 +12,7 @@ def migrar(engine):
     columnas = {
         "ventas": {"descuento": "REAL NOT NULL DEFAULT 0",
                    "estado": "TEXT NOT NULL DEFAULT 'vigente'", "fecha_cancelacion": "DATETIME"},
-        "productos": {"clave_prod_serv": "TEXT", "clave_unidad": "TEXT"},
+        "productos": {"clave_prod_serv": "TEXT", "clave_unidad": "TEXT", "codigo_barras": "TEXT"},
         "facturas": {"uuid": "TEXT", "venta_id": "INTEGER REFERENCES ventas(id)",
                      "solicitud_id": "TEXT", "cancellation_status": "TEXT"},
         "cotizaciones": {"venta_id": "INTEGER REFERENCES ventas(id)"},
@@ -51,6 +51,7 @@ def migrar(engine):
                     conn.execute(text(f"ALTER TABLE {tabla} ADD COLUMN {nombre} {tipo}"))
         for tabla, campo in [("facturas", "venta_id"), ("facturas", "solicitud_id"), ("cotizaciones", "venta_id")]:
             conn.execute(text(f"CREATE UNIQUE INDEX IF NOT EXISTS ux_{tabla}_{campo} ON {tabla} ({campo})"))
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_productos_codigo_barras ON productos (codigo_barras)"))
     with Session(engine) as db:
         ventas = db.query(models.Venta).options(joinedload(models.Venta.items)).filter(
             models.Venta.items.any(models.VentaItem.total_neto.is_(None))

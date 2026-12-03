@@ -41,6 +41,7 @@ class Producto(Base):
     stock = Column(Integer, default=0, nullable=False)
     clave_prod_serv = Column(String, nullable=True)  # clave SAT ej. "31161500"
     clave_unidad = Column(String, nullable=True)      # clave SAT ej. "H87"
+    codigo_barras = Column(String, nullable=True)     # código del proveedor (EAN/UPC/Code128); único si existe
 
     familia = relationship("Familia", back_populates="productos")
 

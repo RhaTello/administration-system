@@ -7,6 +7,7 @@ import { getMateriales, getTiposMedida } from '../api/catalogos'
 import { getCategorias } from '../api/categorias'
 import { getFamilias } from '../api/familias'
 import { USOS_CFDI, FORMAS_PAGO } from '../constants/sat'
+import { useEscaneo, AvisoEscaneo } from '../hooks/useEscaneo'
 
 const inputClass = 'border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500'
 const labelClass = 'block text-xs font-medium text-gray-500 mb-1'
@@ -307,6 +308,11 @@ export default function Facturas() {
     })
   }
 
+  const escaneo = useEscaneo({
+    onEncontrado: p => { agregarAlCarrito(p) },
+    limpiar: () => setFiltros(f => ({ ...f, sku: '' })),
+  })
+
   function actualizarItem(idx, campo, valor) {
     setCarrito(prev => prev.map((i, n) => n === idx ? { ...i, [campo]: valor } : i))
   }
@@ -417,7 +423,7 @@ export default function Facturas() {
           <div className="flex-1 flex flex-col overflow-hidden">
             <div className="bg-white border-b border-gray-200 p-4">
               <div className="grid grid-cols-3 gap-2">
-                <input value={filtros.sku} onChange={setFiltro('sku')} placeholder="Buscar SKU..." autoFocus className={inputClass} />
+                <input value={filtros.sku} onChange={setFiltro('sku')} onKeyDown={escaneo.onKeyDown} placeholder="SKU o código de barras..." title="Escanea el código de barras, o escribe el SKU o código completo y presiona Enter para agregarlo" autoFocus className={inputClass} />
                 <select value={filtros.categoria_id} onChange={setFiltro('categoria_id')} className={inputClass}>
                   <option value="">Todas las categorías</option>
                   {categorias.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
@@ -436,6 +442,7 @@ export default function Facturas() {
                   {tiposMedida.map(t => <option key={t.id} value={t.nombre}>{t.nombre}</option>)}
                 </select>
               </div>
+              <AvisoEscaneo aviso={escaneo.aviso} />
             </div>
 
             <div className="flex-1 overflow-auto">

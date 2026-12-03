@@ -34,3 +34,11 @@ export async function deleteProducto(id) {
   const res = await fetch(`${BASE}/${id}`, { method: 'DELETE' })
   if (!res.ok) throw new Error(await parseError(res))
 }
+
+// Búsqueda exacta por SKU o código de barras (escaneo). Devuelve null si no existe.
+export async function getProductoPorCodigo(codigo) {
+  const res = await fetch(`${BASE}/por-codigo?${new URLSearchParams({ codigo })}`)
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error(await parseError(res))
+  return res.json()
+}

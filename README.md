@@ -27,6 +27,16 @@ Una cotización convertida conserva el folio de venta y ya no puede editarse, el
 
 Las ventas nuevas conservan el costo unitario del momento y el importe neto por concepto. Los montos por producto consideran descuentos y concilian en centavos con el total de venta. No se inventan costos históricos para ventas anteriores. La comparación de precio y costo del catálogo se identifica como información actual, no como utilidad histórica.
 
+## Códigos de barras y escaneo
+
+En **Ventas**, **Cotizaciones** y **Facturas**, escanear un código con el cursor en el campo de búsqueda agrega el producto directamente. El sistema lo busca primero como SKU y después como **código de barras**. Sin lector, se puede escribir el SKU o el código completo y presionar Enter. Cada escaneo suma una pieza.
+
+Si el código del empaque del proveedor es el mismo SKU, no hay que capturar nada. Si es otro número (por ejemplo, un EAN de 13 dígitos que empieza con 750), se registra en el campo **Código de barras** del producto, escaneando el empaque o escribiendo el número impreso bajo las barras. Un código no puede repetirse ni coincidir con el SKU de otro producto. También se puede cargar en lote con la columna `codigo_barras` del CSV. La exportación lo escribe como `="..."` para que Excel no lo convierta en notación científica ni le quite ceros. Al escribir códigos nuevos en Excel, primero hay que dar formato de Texto a esa columna. Como al importar también se actualizan las existencias, conviene exportar e importar sin ventas de por medio.
+
+Para productos que no traen código, el botón **Etiquetas** de **Productos** imprime etiquetas Code 128 con el SKU: 24 por hoja carta, con líneas punteadas para recortar. Se imprimen las de los productos mostrados con los filtros actuales; el ícono de cada fila imprime solo la de ese producto. En el diálogo de impresión se debe usar escala 100 %. Si el SKU cambia, hay que reimprimir la etiqueta.
+
+El lector debe estar configurado con la misma distribución de teclado que la computadora (español latinoamericano); de lo contrario, caracteres como `/`, `"` o `-` llegan cambiados. Probarlo con algunos SKU fraccionales antes de usarlo en mostrador.
+
 ## Verificación
 
 Desde `backend`: `venv\Scripts\python.exe -m unittest discover -s tests -v` (usar `.venv` si corresponde). Las pruebas usan SQLite temporal y Facturapi simulado; no timbran documentos reales.

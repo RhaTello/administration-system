@@ -6,6 +6,7 @@ import { getCategorias } from '../api/categorias'
 import { getFamilias } from '../api/familias'
 import * as api from '../api/cotizaciones'
 import { NEGOCIO } from '../negocio'
+import { useEscaneo, AvisoEscaneo } from '../hooks/useEscaneo'
 
 const inputClass = 'border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500'
 
@@ -327,6 +328,14 @@ function EditorCotizacion({ cotizacionInicial, onGuardado, onCancelar }) {
     })
   }
 
+  const escaneo = useEscaneo({
+    onEncontrado: p => {
+      if (p.precio == null) return `${p.sku} no tiene precio asignado`
+      agregarProducto(p)
+    },
+    limpiar: () => setFiltros(f => ({ ...f, sku: '' })),
+  })
+
   function setCantidad(producto_id, valor) {
     const n = parseInt(valor)
     if (!n || n < 1) return
@@ -389,7 +398,7 @@ function EditorCotizacion({ cotizacionInicial, onGuardado, onCancelar }) {
             </h1>
           </div>
           <div className="grid grid-cols-3 gap-2">
-            <input value={filtros.sku} onChange={setFiltro('sku')} placeholder="Buscar SKU..." autoFocus className={inputClass} />
+            <input value={filtros.sku} onChange={setFiltro('sku')} onKeyDown={escaneo.onKeyDown} placeholder="SKU o código de barras..." title="Escanea el código de barras, o escribe el SKU o código completo y presiona Enter para agregarlo" autoFocus className={inputClass} />
             <select value={filtros.categoria_id} onChange={setFiltro('categoria_id')} className={inputClass}>
               <option value="">Todas las categorías</option>
               {categorias.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
@@ -408,6 +417,7 @@ function EditorCotizacion({ cotizacionInicial, onGuardado, onCancelar }) {
               {tiposMedida.map(t => <option key={t.id} value={t.nombre}>{t.nombre}</option>)}
             </select>
           </div>
+          <AvisoEscaneo aviso={escaneo.aviso} />
         </div>
 
         <div className="flex-1 overflow-auto">
