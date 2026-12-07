@@ -31,3 +31,13 @@ export async function getVenta(id) {
   if (!res.ok) throw new Error(await parseError(res))
   return res.json()
 }
+
+export async function updateVenta(id, data) {
+  const res = await fetch(`${BASE}/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  })
+  if (!res.ok) throw new Error(await parseError(res))
+  return res.json()
+}

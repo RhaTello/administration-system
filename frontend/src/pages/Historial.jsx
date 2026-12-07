@@ -1,8 +1,11 @@
 import { useState, useEffect } from 'react'
-import { Eye, Printer } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { Eye, Printer, Pencil } from 'lucide-react'
 import Modal from '../components/Modal'
 import TicketImprimible from '../components/TicketImprimible'
 import { getVentas, cancelarVenta } from '../api/ventas'
+import { getProducto } from '../api/productos'
+import { guardarNota, hayNotaEnCurso, leerNota } from '../notaEnCurso'
 
 function formatFecha(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -27,8 +30,46 @@ export default function Historial() {
   const [detalle, setDetalle] = useState(null)
   const [cancelando, setCancelando] = useState(false)
   const [errorCancelacion, setErrorCancelacion] = useState(null)
+  const [abriendoEdicion, setAbriendoEdicion] = useState(false)
+  const navigate = useNavigate()
 
   useEffect(() => { setErrorCancelacion(null) }, [detalle?.id])
+
+  // Carga la nota en la pantalla de Ventas para agregar o quitar productos
+  async function editarNota() {
+    const enCurso = leerNota()
+    if (hayNotaEnCurso() && enCurso.ventaId !== detalle.id) {
+      const que = enCurso.ventaId ? `la edición de la nota #${String(enCurso.ventaId).padStart(4, '0')}` : 'una venta sin cobrar'
+      if (!confirm(`En Ventas tienes ${que}. Si continúas se descartará. ¿Continuar?`)) return
+    }
+    setAbriendoEdicion(true)
+    setErrorCancelacion(null)
+    try {
+      const cantidades = new Map()
+      const preciosOriginales = {}
+      for (const item of detalle.items) {
+        cantidades.set(item.producto_id, (cantidades.get(item.producto_id) ?? 0) + item.cantidad)
+        preciosOriginales[item.producto_id] ??= item.precio_unitario
+      }
+      const ids = [...cantidades.keys()]
+      const productos = await Promise.all(ids.map(getProducto))
+      const faltante = ids.findIndex((_, i) => !productos[i])
+      if (faltante !== -1) {
+        const sku = detalle.items.find(i => i.producto_id === ids[faltante]).sku
+        throw new Error(`No se puede editar: el producto '${sku}' ya no existe en inventario`)
+      }
+      guardarNota({
+        carrito: productos.map(p => ({ producto: p, cantidad: cantidades.get(p.id) })),
+        descuento: detalle.descuento,
+        ventaId: detalle.id,
+        preciosOriginales,
+      })
+      navigate('/ventas')
+    } catch (e) {
+      setErrorCancelacion(e.message)
+      setAbriendoEdicion(false)
+    }
+  }
 
   async function cancelarNota() {
     if (!confirm(`¿Cancelar la nota #${detalle.id}? Se devolverán todos sus artículos al inventario y dejará de contar en las ventas.`)) return
@@ -148,7 +189,9 @@ export default function Historial() {
                 <tr key={v.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => setDetalle(v)}>
                   <td className="px-4 py-3 font-mono font-medium text-gray-900">
                     #{String(v.id).padStart(4, '0')}
-                    {v.estado === 'cancelada' && <span className="block text-xs text-red-700 mt-1">Cancelada</span>}
+                    {v.estado === 'cancelada'
+                      ? <span className="block text-xs text-red-700 mt-1">Cancelada</span>
+                      : v.fecha_modificacion && <span className="block text-xs text-amber-700 mt-1">Editada</span>}
                   </td>
                   <td className="px-4 py-3 text-gray-700">
                     {fecha.toLocaleDateString('es-MX')}
@@ -188,14 +231,20 @@ export default function Historial() {
       {detalle && (
         <Modal
           titulo={`Ticket #${String(detalle.id).padStart(4, '0')}`}
-          onCerrar={() => { if (!cancelando) setDetalle(null) }}
+          onCerrar={() => { if (!cancelando && !abriendoEdicion) setDetalle(null) }}
           pie={(
             <div>
               {errorCancelacion && <p role="alert" className="text-sm text-red-700 mb-3">{errorCancelacion}</p>}
               <div className="flex gap-2 flex-wrap">
-              {detalle.estado !== 'cancelada' && <button onClick={cancelarNota} disabled={cancelando}
+              {detalle.estado !== 'cancelada' && <button onClick={cancelarNota} disabled={cancelando || abriendoEdicion}
                 className="flex-1 py-2.5 rounded text-sm text-white bg-red-600 hover:bg-red-700 disabled:opacity-50">
                 {cancelando ? 'Cancelando...' : 'Cancelar nota'}
+              </button>}
+              {detalle.estado !== 'cancelada' && <button onClick={editarNota}
+                disabled={cancelando || abriendoEdicion || detalle.facturada}
+                title={detalle.facturada ? 'Tiene una factura vigente: cancela primero la factura desde Facturas' : 'Agregar o quitar productos de esta nota'}
+                className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded font-medium text-sm text-amber-800 bg-amber-100 hover:bg-amber-200 disabled:opacity-50 disabled:cursor-not-allowed">
+                <Pencil size={15} /> {abriendoEdicion ? 'Abriendo...' : 'Editar nota'}
               </button>}
               <button
                 onClick={() => window.print()}

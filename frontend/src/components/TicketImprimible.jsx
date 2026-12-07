@@ -23,6 +23,11 @@ export default function TicketImprimible({ venta }) {
       <div className="ticket-center">
         {fecha.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
       </div>
+      {venta.fecha_modificacion && (
+        <div className="ticket-center ticket-small">
+          Modificada: {new Date(venta.fecha_modificacion).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })}
+        </div>
+      )}
 
       <div className="ticket-divider" />
 

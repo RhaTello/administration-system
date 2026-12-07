@@ -42,3 +42,11 @@ export async function getProductoPorCodigo(codigo) {
   if (!res.ok) throw new Error(await parseError(res))
   return res.json()
 }
+
+// Devuelve null si el producto ya no existe.
+export async function getProducto(id) {
+  const res = await fetch(`${BASE}/${id}`)
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error(await parseError(res))
+  return res.json()
+}

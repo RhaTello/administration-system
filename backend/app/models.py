@@ -176,12 +176,19 @@ class Venta(Base):
     id = Column(Integer, primary_key=True, index=True)
     estado = Column(String, nullable=False, default="vigente", server_default="vigente")
     fecha_cancelacion = Column(DateTime, nullable=True)
+    fecha_modificacion = Column(DateTime, nullable=True)
     fecha = Column(DateTime, default=datetime.now, nullable=False)
     descuento = Column(Float, default=0, nullable=False)
     total = Column(Float, nullable=False)
     notas = Column(String, nullable=True)
 
     items = relationship("VentaItem", back_populates="venta")
+    factura = relationship("Factura", uselist=False, viewonly=True)
+
+    @property
+    def facturada(self):
+        """True si la venta tiene una factura que no ha sido cancelada."""
+        return self.factura is not None and self.factura.status != "canceled"
 
 
 class VentaItem(Base):

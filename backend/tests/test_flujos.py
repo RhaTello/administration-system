@@ -350,6 +350,58 @@ class FlujosTest(unittest.TestCase):
         self.assertEqual(repetida['estado'], 'cancelada')
         self.assertEqual(self.stock(), 0)
 
+    def test_editar_nota_ajusta_stock_por_diferencia_y_conserva_precio_original(self):
+        with Session(self.engine) as db:
+            db.add(models.Producto(id=2, sku='T-2', familia_id=1, precio=10, costo=4, stock=5))
+            db.commit()
+        venta = self.client.post('/api/ventas/', json={'items': [{'producto_id': 1, 'cantidad': 2}]}).json()
+        self.assertEqual(self.stock(), -2)
+        with Session(self.engine) as db:
+            db.get(models.Producto, 1).precio = 99  # cambia el precio después de la venta
+            db.commit()
+        r = self.client.put(f"/api/ventas/{venta['id']}", json={'descuento': 10, 'items': [
+            {'producto_id': 1, 'cantidad': 3}, {'producto_id': 2, 'cantidad': 1}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        editada = r.json()
+        self.assertEqual(editada['id'], venta['id'])
+        self.assertEqual(editada['fecha'], venta['fecha'])
+        self.assertIsNotNone(editada['fecha_modificacion'])
+        precios = {i['producto_id']: i['precio_unitario'] for i in editada['items']}
+        self.assertEqual(precios, {1: 11.60, 2: 10})
+        self.assertEqual(editada['total'], round((11.60 * 3 + 10) * 0.9, 2))
+        self.assertAlmostEqual(sum(i['total_neto'] for i in editada['items']), editada['total'])
+        self.assertEqual(self.stock(), -3)
+        with Session(self.engine) as db:
+            self.assertEqual(db.get(models.Producto, 2).stock, 4)
+        # Quitar un producto lo devuelve al inventario
+        r = self.client.put(f"/api/ventas/{venta['id']}", json={'items': [{'producto_id': 2, 'cantidad': 1}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.stock(), 0)
+        self.assertEqual(r.json()['total'], 10)
+
+    def test_editar_nota_valida_stock_solo_de_lo_agregado(self):
+        self.controlar(3)
+        vid = self.client.post('/api/ventas/', json={'items': [{'producto_id': 1, 'cantidad': 3}]}).json()['id']
+        self.assertEqual(self.stock(), 0)
+        # Sin cambios de cantidad no exige existencias
+        self.assertEqual(self.client.put(f'/api/ventas/{vid}', json={'items': [{'producto_id': 1, 'cantidad': 3}]}).status_code, 200)
+        self.assertEqual(self.client.put(f'/api/ventas/{vid}', json={'items': [{'producto_id': 1, 'cantidad': 4}]}).status_code, 400)
+        self.assertEqual(self.stock(), 0)
+        self.assertEqual(self.client.put(f'/api/ventas/{vid}', json={'items': [{'producto_id': 1, 'cantidad': 1}]}).status_code, 200)
+        self.assertEqual(self.stock(), 2)
+
+    def test_editar_nota_rechaza_cancelada_y_facturada(self):
+        vid = self.client.post('/api/ventas/', json={'items': [{'producto_id': 1, 'cantidad': 1}]}).json()['id']
+        self.client.post(f'/api/ventas/{vid}/cancelar')
+        self.assertEqual(self.client.put(f'/api/ventas/{vid}', json={'items': [{'producto_id': 1, 'cantidad': 2}]}).status_code, 400)
+        with self.proveedor():
+            factura = self.client.post('/api/facturas/', json=self.payload_factura()).json()
+        fvid = factura['venta_id']
+        self.assertTrue(self.client.get(f'/api/ventas/{fvid}').json()['facturada'])
+        stock = self.stock()
+        self.assertEqual(self.client.put(f'/api/ventas/{fvid}', json={'items': [{'producto_id': 1, 'cantidad': 5}]}).status_code, 400)
+        self.assertEqual(self.stock(), stock)
+
     def test_configuracion_legacy_no_impide_guardar_nota(self):
         with self.engine.begin() as conn:
             conn.execute(text('DROP TABLE configuracion_inventario'))

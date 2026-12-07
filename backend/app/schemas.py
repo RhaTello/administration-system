@@ -108,6 +108,11 @@ class VentaCreate(BaseModel):
     notas: str | None = None
 
 
+class VentaUpdate(BaseModel):
+    items: list[VentaItemCreate] = Field(min_length=1)
+    descuento: float = Field(default=0, ge=0, le=100)
+
+
 class VentaItemResponse(BaseModel):
     id: int
     producto_id: int
@@ -125,6 +130,8 @@ class VentaResponse(BaseModel):
     id: int
     estado: str = "vigente"
     fecha_cancelacion: datetime | None = None
+    fecha_modificacion: datetime | None = None
+    facturada: bool = False
     fecha: datetime
     descuento: float
     total: float

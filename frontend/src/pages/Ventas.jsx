@@ -1,13 +1,14 @@
 import { useState, useEffect, useRef } from 'react'
-import { Plus, Minus, Trash2, Printer, ShoppingCart } from 'lucide-react'
+import { Plus, Minus, Trash2, Printer, ShoppingCart, Pencil } from 'lucide-react'
 import Modal from '../components/Modal'
 import TicketImprimible from '../components/TicketImprimible'
-import { getProductos } from '../api/productos'
+import { getProductos, getProducto } from '../api/productos'
 import { getMateriales, getTiposMedida } from '../api/catalogos'
 import { getCategorias } from '../api/categorias'
 import { getFamilias } from '../api/familias'
-import { createVenta } from '../api/ventas'
+import { createVenta, updateVenta } from '../api/ventas'
 import { useEscaneo, AvisoEscaneo } from '../hooks/useEscaneo'
+import { leerNota, guardarNota } from '../notaEnCurso'
 
 const inputClass = 'border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500'
 
@@ -52,6 +53,7 @@ function CantidadInput({ valor, onChange, className }) {
 const FILTROS_VACIOS = { sku: '', familia_id: '', categoria_id: '', material: '', medida: '', tipo_medida: '' }
 
 export default function Ventas() {
+  const [notaInicial] = useState(leerNota)
   const [filtros, setFiltros] = useState(FILTROS_VACIOS)
   const [resultados, setResultados] = useState([])
   const [buscando, setBuscando] = useState(false)
@@ -59,8 +61,11 @@ export default function Ventas() {
   const [familias, setFamilias] = useState([])
   const [materiales, setMateriales] = useState([])
   const [tiposMedida, setTiposMedida] = useState([])
-  const [carrito, setCarrito] = useState([])
-  const [descuento, setDescuento] = useState(0)
+  const [carrito, setCarrito] = useState(notaInicial.carrito)
+  const [descuento, setDescuento] = useState(notaInicial.descuento)
+  // Si se está editando una nota ya cobrada: su id y los precios con los que se vendió
+  const [ventaEditando, setVentaEditando] = useState(notaInicial.ventaId)
+  const [preciosOriginales, setPreciosOriginales] = useState(notaInicial.preciosOriginales)
   const [procesando, setProcesando] = useState(false)
   const [errorVenta, setErrorVenta] = useState(null)
   const [ventaFinalizada, setVentaFinalizada] = useState(null)
@@ -71,6 +76,49 @@ export default function Ventas() {
     getMateriales().then(setMateriales).catch(() => {})
     getTiposMedida().then(setTiposMedida).catch(() => {})
   }, [])
+
+  // Guarda la nota en curso cada vez que cambia
+  useEffect(() => {
+    guardarNota({ carrito, descuento, ventaId: ventaEditando, preciosOriginales })
+  }, [carrito, descuento, ventaEditando, preciosOriginales])
+
+  // Al volver a la página, refresca precio y stock de los productos guardados
+  // (pudieron cambiar mientras tanto) y quita los que ya no existen o no tienen precio.
+  useEffect(() => {
+    const { carrito: guardados, preciosOriginales: originales } = notaInicial
+    if (guardados.length === 0) return
+    let cancelado = false
+    Promise.all(guardados.map(i => getProducto(i.producto.id).catch(() => i.producto)))
+      .then(actuales => {
+        if (cancelado) return
+        const porId = new Map(actuales
+          .filter(p => p && (p.precio != null || originales[p.id] != null))
+          .map(p => [p.id, p]))
+        setCarrito(prev => prev
+          .filter(i => porId.has(i.producto.id))
+          .map(i => ({ ...i, producto: porId.get(i.producto.id) }))
+        )
+      })
+    return () => { cancelado = true }
+  }, [notaInicial])
+
+  // En una nota en edición, los productos que ya tenía conservan el precio con el que se vendieron
+  function precioDe(producto) {
+    return preciosOriginales[producto.id] ?? producto.precio
+  }
+
+  function limpiarNota() {
+    setCarrito([])
+    setDescuento(0)
+    setVentaEditando(null)
+    setPreciosOriginales({})
+    setErrorVenta(null)
+  }
+
+  function cancelarEdicion() {
+    if (!confirm(`¿Descartar los cambios a la nota #${String(ventaEditando).padStart(4, '0')}? La nota se queda como estaba.`)) return
+    limpiarNota()
+  }
 
   const hayFiltros = filtros.sku.trim() || filtros.familia_id || filtros.categoria_id || filtros.material.trim() || filtros.tipo_medida
 
@@ -110,7 +158,7 @@ export default function Ventas() {
 
   const escaneo = useEscaneo({
     onEncontrado: p => {
-      if (p.precio == null) return `${p.sku} no tiene precio asignado`
+      if (precioDe(p) == null) return `${p.sku} no tiene precio asignado`
       agregarAlCarrito(p)
     },
     limpiar: () => setFiltros(f => ({ ...f, sku: '' })),
@@ -133,7 +181,14 @@ export default function Ventas() {
     setCarrito(prev => prev.filter(i => i.producto.id !== id))
   }
 
-  const subtotal = carrito.reduce((sum, i) => sum + (i.producto.precio ?? 0) * i.cantidad, 0)
+  function vaciarNota() {
+    if (!confirm('¿Vaciar el carrito? Se quitarán todos los productos.')) return
+    setCarrito([])
+    setDescuento(0)
+    setErrorVenta(null)
+  }
+
+  const subtotal = carrito.reduce((sum, i) => sum + (precioDe(i.producto) ?? 0) * i.cantidad, 0)
   const montoDescuento = subtotal * (descuento / 100)
   const total = subtotal - montoDescuento
 
@@ -142,13 +197,15 @@ export default function Ventas() {
     setErrorVenta(null)
     setProcesando(true)
     try {
-      const venta = await createVenta({
+      const datos = {
         items: carrito.map(i => ({ producto_id: i.producto.id, cantidad: i.cantidad })),
         descuento,
-      })
-      setVentaFinalizada(venta)
-      setCarrito([])
-      setDescuento(0)
+      }
+      const venta = ventaEditando
+        ? await updateVenta(ventaEditando, datos)
+        : await createVenta(datos)
+      setVentaFinalizada({ venta, editada: !!ventaEditando })
+      limpiarNota()
       setFiltros(FILTROS_VACIOS)
     } catch (e) {
       setErrorVenta(e.message)
@@ -165,7 +222,21 @@ export default function Ventas() {
 
         {/* Filtros */}
         <div className="bg-white border-b border-gray-200 p-4">
-          <h1 className="text-base font-semibold text-gray-800 mb-3">Nueva venta</h1>
+          {ventaEditando ? (
+            <div className="flex items-center justify-between gap-3 mb-3 bg-amber-50 border border-amber-200 rounded px-3 py-2">
+              <div className="flex items-center gap-2 text-sm text-amber-800">
+                <Pencil size={14} />
+                <span>
+                  Editando nota <b>#{String(ventaEditando).padStart(4, '0')}</b>. Agrega o quita productos y guarda los cambios.
+                </span>
+              </div>
+              <button onClick={cancelarEdicion} className="text-xs text-amber-700 hover:text-amber-900 underline shrink-0">
+                Cancelar edición
+              </button>
+            </div>
+          ) : (
+            <h1 className="text-base font-semibold text-gray-800 mb-3">Nueva venta</h1>
+          )}
           <div className="grid grid-cols-3 gap-2">
             <input
               value={filtros.sku}
@@ -224,7 +295,7 @@ export default function Ventas() {
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {resultados.map(p => {
-                  const sinPrecio = p.precio == null
+                  const sinPrecio = precioDe(p) == null
                   return (
                     <tr
                       key={p.id}
@@ -244,7 +315,7 @@ export default function Ventas() {
                       <td className="px-4 py-2.5 text-gray-700">
                         {sinPrecio
                           ? <span className="text-xs text-orange-600 bg-orange-50 px-2 py-0.5 rounded">Sin precio</span>
-                          : `$${p.precio.toFixed(2)}`}
+                          : `$${precioDe(p).toFixed(2)}`}
                       </td>
                       <td className="px-4 py-2.5">
                         <span className={`text-xs font-medium px-2 py-0.5 rounded ${p.stock <= 0 ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
@@ -265,7 +336,7 @@ export default function Ventas() {
 
       {/* Panel derecho: carrito */}
       <div className="w-80 bg-white border-l border-gray-200 flex flex-col">
-        <div className="px-5 py-4 border-b border-gray-200">
+        <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between gap-2">
           <h2 className="font-semibold text-gray-800">
             Carrito{' '}
             {carrito.length > 0 && (
@@ -274,6 +345,11 @@ export default function Ventas() {
               </span>
             )}
           </h2>
+          {carrito.length > 0 && (
+            <button onClick={vaciarNota} className="text-xs text-gray-400 hover:text-red-500">
+              Vaciar
+            </button>
+          )}
         </div>
 
         <div className="flex-1 overflow-auto px-4 py-3 space-y-3">
@@ -315,8 +391,8 @@ export default function Ventas() {
                   </button>
                 </div>
                 <div className="text-right">
-                  <p className="font-semibold text-sm text-gray-900">${(producto.precio * cantidad).toFixed(2)}</p>
-                  <p className="text-xs text-gray-400">${producto.precio.toFixed(2)} c/u</p>
+                  <p className="font-semibold text-sm text-gray-900">${(precioDe(producto) * cantidad).toFixed(2)}</p>
+                  <p className="text-xs text-gray-400">${precioDe(producto).toFixed(2)} c/u</p>
                 </div>
               </div>
             </div>
@@ -365,18 +441,18 @@ export default function Ventas() {
             disabled={carrito.length === 0 || procesando}
             className="w-full bg-green-600 text-white py-3 rounded-lg font-semibold text-sm hover:bg-green-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           >
-            {procesando ? 'Procesando...' : 'Cobrar'}
+            {procesando ? 'Procesando...' : ventaEditando ? 'Guardar cambios' : 'Cobrar'}
           </button>
         </div>
       </div>
 
       {/* Ticket oculto en el DOM para impresión */}
-      {ventaFinalizada && <TicketImprimible venta={ventaFinalizada} />}
+      {ventaFinalizada && <TicketImprimible venta={ventaFinalizada.venta} />}
 
       {/* Modal con vista previa */}
       {ventaFinalizada && (
         <Modal
-          titulo={`Venta #${String(ventaFinalizada.id).padStart(4, '0')} registrada`}
+          titulo={`Venta #${String(ventaFinalizada.venta.id).padStart(4, '0')} ${ventaFinalizada.editada ? 'actualizada' : 'registrada'}`}
           onCerrar={() => setVentaFinalizada(null)}
           pie={(
             <div className="flex gap-2">
@@ -396,7 +472,7 @@ export default function Ventas() {
           )}
         >
           <div className="ticket-preview">
-            <TicketImprimible venta={ventaFinalizada} />
+            <TicketImprimible venta={ventaFinalizada.venta} />
           </div>
         </Modal>
       )}
